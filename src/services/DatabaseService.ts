@@ -1,9 +1,102 @@
-import initSqlJs, { Database } from "sql.js";
+import initSqlJs, { Database, Statement } from "sql.js";
+
+export const MAX_QUERY_ROWS = 1000;
 
 export interface QueryResult {
   columns: string[];
   values: any[][];
+  truncated?: boolean;
+  rowLimit?: number;
   error?: string;
+}
+
+export interface ExecuteQueryOptions {
+  maxRows?: number;
+}
+
+function normalizeRowLimit(maxRows?: number): number {
+  const rawLimit = maxRows ?? MAX_QUERY_ROWS;
+  return Number.isFinite(rawLimit) && rawLimit > 0
+    ? Math.floor(rawLimit)
+    : MAX_QUERY_ROWS;
+}
+
+export function executeCappedQuery(
+  database: Database,
+  sql: string,
+  maxRows: number = MAX_QUERY_ROWS,
+): QueryResult {
+  const effectiveLimit = normalizeRowLimit(maxRows);
+  const iterator = database.iterateStatements(sql);
+  let firstResult: QueryResult | null = null;
+  let activeStmt: Statement | null = null;
+
+  try {
+    for (const stmt of iterator) {
+      activeStmt = stmt;
+      if (firstResult !== null) {
+        if (stmt.getColumnNames().length === 0) {
+          stmt.step();
+        }
+        activeStmt = null;
+        continue;
+      }
+
+      const values: any[][] = [];
+      let columns: string[] | null = null;
+      let truncated = false;
+
+      while (stmt.step()) {
+        if (columns === null) {
+          columns = stmt.getColumnNames();
+        }
+        if (values.length < effectiveLimit) {
+          values.push(stmt.get());
+        } else {
+          truncated = true;
+          break;
+        }
+      }
+
+      if (columns !== null) {
+        firstResult = {
+          columns,
+          values,
+          truncated,
+          rowLimit: effectiveLimit,
+        };
+      }
+
+      activeStmt = null;
+    }
+
+    if (firstResult === null) {
+      return {
+        columns: [],
+        values: [],
+        truncated: false,
+        rowLimit: effectiveLimit,
+      };
+    }
+
+    return firstResult;
+  } catch (error) {
+    if (activeStmt) {
+      try {
+        activeStmt.free();
+      } catch {
+        // Ignore if statement was already freed by the iterator
+      }
+    }
+    try {
+      if (iterator.getRemainingSQL().trim() === "") {
+        iterator.next();
+      }
+    } catch {
+      // Ignore iterator cleanup errors
+    }
+    throw error;
+  }
 }
 
 class DatabaseService {
@@ -41,12 +134,14 @@ class DatabaseService {
     return caseSchema.default;
   }
 
-  async initialize(): Promise<void> {
+  async initialize(
+    locateFile: (file: string) => string = (file) => `/${file}`,
+  ): Promise<void> {
     if (this.initialized) return;
 
     try {
       this.SQL = await initSqlJs({
-        locateFile: (file) => `/${file}`,
+        locateFile,
       });
       this.initialized = true;
     } catch (error) {
@@ -99,22 +194,16 @@ class DatabaseService {
     }
   }
 
-  async executeQuery(sql: string): Promise<QueryResult> {
+  async executeQuery(
+    sql: string,
+    options?: ExecuteQueryOptions,
+  ): Promise<QueryResult> {
     if (!this.db) {
       throw new Error("Database not initialized");
     }
 
     try {
-      const result = this.db.exec(sql);
-
-      if (result.length === 0) {
-        return { columns: [], values: [] };
-      }
-
-      return {
-        columns: result[0].columns,
-        values: result[0].values,
-      };
+      return executeCappedQuery(this.db, sql, options?.maxRows);
     } catch (error) {
       console.error("Query execution error:", error);
       return {
