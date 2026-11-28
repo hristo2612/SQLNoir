@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   Play,
   AlertCircle,
+  AlertTriangle,
   Loader2,
   Command,
   ChevronDown,
@@ -11,10 +12,15 @@ import {
 } from "lucide-react";
 import { SQLEditor } from "./SQLEditor";
 import { useDatabase } from "../../hooks/useDatabase";
-import type { QueryResult } from "../../services/DatabaseService";
+import {
+  MAX_QUERY_ROWS,
+  type QueryResult,
+} from "../../services/DatabaseService";
 import { trackSqlQuerySubmitted } from "../../lib/posthog-events";
 import { translateSqlError } from "../../lib/translateSqlError";
 import { useTranslations, useLocale } from "next-intl";
+
+export const RESULTS_PAGE_SIZE = 50;
 
 interface SQLWorkspaceProps {
   caseId: string;
@@ -30,6 +36,7 @@ export function SQLWorkspace({ caseId }: SQLWorkspaceProps) {
     columns: [],
     values: [],
   });
+  const [currentPage, setCurrentPage] = useState(1);
   const [isExecuting, setIsExecuting] = useState(false);
   const [isResultsExpanded, setIsResultsExpanded] = useState(true);
   const hasSelection = selectedQuery.trim().length > 0;
@@ -68,6 +75,12 @@ export function SQLWorkspace({ caseId }: SQLWorkspaceProps) {
 
   const { isLoading, error: dbError, executeQuery } = useDatabase(caseId, locale);
 
+  useEffect(() => {
+    setResults({ columns: [], values: [] });
+    setError("");
+    setCurrentPage(1);
+  }, [caseId, locale]);
+
   const handleExecute = async () => {
     const trimmedSelection = selectedQuery.trim();
     const rawQueryToExecute = trimmedSelection.length > 0 ? selectedQuery : query;
@@ -77,6 +90,7 @@ export function SQLWorkspace({ caseId }: SQLWorkspaceProps) {
       if (!sanitizedQuery) {
         setError(t('caseStudy.queryEmpty'));
         setResults({ columns: [], values: [] });
+        setCurrentPage(1);
         return;
       }
 
@@ -86,6 +100,7 @@ export function SQLWorkspace({ caseId }: SQLWorkspaceProps) {
 
       // Clear previous results first to avoid stale state
       setResults({ columns: [], values: [] });
+      setCurrentPage(1);
 
       const result = await executeQuery(sanitizedQuery);
 
@@ -98,27 +113,44 @@ export function SQLWorkspace({ caseId }: SQLWorkspaceProps) {
       if (result.error) {
         setError(translateSqlError(result.error, locale));
         setResults({ columns: [], values: [] });
+        setCurrentPage(1);
       } else {
+        const effectiveLimit =
+          result.rowLimit && result.rowLimit > 0
+            ? result.rowLimit
+            : MAX_QUERY_ROWS;
+        const cappedValues =
+          result.values.length > effectiveLimit
+            ? result.values.slice(0, effectiveLimit)
+            : result.values;
+        const truncated =
+          Boolean(result.truncated) || result.values.length > effectiveLimit;
+
         // Validate that the number of columns matches the data
-        const isValid = result.values.every(
+        const isValid = cappedValues.every(
           (row) => row.length === result.columns.length
         );
         if (!isValid) {
           setError(t('caseStudy.queryResultInvalid'));
           setResults({ columns: [], values: [] });
+          setCurrentPage(1);
           return;
         }
 
         // Set the new results atomically
         setResults({
           columns: result.columns,
-          values: result.values,
+          values: cappedValues,
+          truncated,
+          rowLimit: effectiveLimit,
         });
+        setCurrentPage(1);
       }
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : "An error occurred";
       setError(translateSqlError(rawMsg, locale));
       setResults({ columns: [], values: [] });
+      setCurrentPage(1);
     } finally {
       setIsExecuting(false);
     }
@@ -141,6 +173,14 @@ export function SQLWorkspace({ caseId }: SQLWorkspaceProps) {
       </div>
     );
   }
+
+  const totalRows = results.values.length;
+  const totalPages = Math.max(1, Math.ceil(totalRows / RESULTS_PAGE_SIZE));
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIndex = (safePage - 1) * RESULTS_PAGE_SIZE;
+  const endIndex = Math.min(startIndex + RESULTS_PAGE_SIZE, totalRows);
+  const visibleRows = results.values.slice(startIndex, endIndex);
+  const rowLimit = results.rowLimit ?? MAX_QUERY_ROWS;
 
   return (
     <div className="space-y-4">
@@ -217,49 +257,107 @@ export function SQLWorkspace({ caseId }: SQLWorkspaceProps) {
         </button>
 
         {isResultsExpanded && (
-          <div className="overflow-x-auto">
-            <table className="min-w-full">
-              <thead className="bg-amber-50">
-                <tr>
-                  {results.columns.map((column) => (
-                    <th
-                      key={column}
-                      className="px-6 py-3 text-left text-xs font-detective text-amber-900 tracking-wider"
-                    >
-                      {column}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-amber-200">
-                {results.values.map((row, i) => (
-                  <tr key={i}>
-                    {row.map((value: any, j) => (
-                      <td
-                        key={j}
-                        className="px-6 py-4 whitespace-nowrap text-sm text-amber-900"
+          <div>
+            {results.truncated && (
+              <div
+                role="status"
+                className="bg-amber-50 border-b border-amber-300 text-amber-900 px-4 py-2.5 text-sm flex items-start gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 text-amber-700 flex-shrink-0 mt-0.5" />
+                <span>
+                  {t("caseStudy.resultsTruncated", { limit: rowLimit })}
+                </span>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="min-w-full">
+                <thead className="bg-amber-50">
+                  <tr>
+                    {results.columns.map((column, index) => (
+                      <th
+                        key={`${column}-${index}`}
+                        className="px-6 py-3 text-left text-xs font-detective text-amber-900 tracking-wider"
                       >
-                        {value === null ? (
-                          <span className="text-amber-400 italic">NULL</span>
-                        ) : (
-                          value
-                        )}
-                      </td>
+                        {column}
+                      </th>
                     ))}
                   </tr>
-                ))}
-                {results.values.length === 0 && (
-                  <tr>
-                    <td
-                      colSpan={Math.max(1, results.columns.length)}
-                      className="px-6 py-4 whitespace-nowrap text-sm text-amber-900 italic"
-                    >
-                      {t('caseStudy.noResults')}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="bg-white divide-y divide-amber-200">
+                  {visibleRows.map((row, i) => (
+                    <tr key={startIndex + i}>
+                      {row.map((value: any, j) => (
+                        <td
+                          key={j}
+                          className="px-6 py-4 whitespace-nowrap text-sm text-amber-900"
+                        >
+                          {value === null ? (
+                            <span className="text-amber-400 italic">NULL</span>
+                          ) : (
+                            value
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                  {results.values.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={Math.max(1, results.columns.length)}
+                        className="px-6 py-4 whitespace-nowrap text-sm text-amber-900 italic"
+                      >
+                        {t('caseStudy.noResults')}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {totalRows > RESULTS_PAGE_SIZE && (
+              <div className="bg-amber-50 border-t border-amber-200 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-sm text-amber-900">
+                <span>
+                  {results.truncated
+                    ? t("caseStudy.showingRowsTruncated", {
+                        start: startIndex + 1,
+                        end: endIndex,
+                        total: totalRows,
+                      })
+                    : t("caseStudy.showingRows", {
+                        start: startIndex + 1,
+                        end: endIndex,
+                        total: totalRows,
+                      })}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={safePage <= 1}
+                    className="px-3 py-1 rounded border border-amber-300 bg-white hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {t("caseStudy.previousPage")}
+                  </button>
+                  <span className="text-xs font-medium">
+                    {t("caseStudy.pageOf", {
+                      page: safePage,
+                      totalPages,
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCurrentPage((p) => Math.min(totalPages, p + 1))
+                    }
+                    disabled={safePage >= totalPages}
+                    className="px-3 py-1 rounded border border-amber-300 bg-white hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {t("caseStudy.nextPage")}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
