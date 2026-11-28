@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useState, useCallback } from "react";
 import { useLocale } from "next-intl";
 import { db } from "../../services/DatabaseService";
 import { useDatabase } from "../../hooks/useDatabase";
@@ -89,6 +89,7 @@ export function SQLEditor({
 }: SQLEditorProps) {
   const locale = useLocale();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const highlightViewportRef = useRef<HTMLDivElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [suggestionPosition, setSuggestionPosition] =
@@ -167,21 +168,60 @@ export function SQLEditor({
     return () => textarea.removeEventListener("keydown", handleKeyDown);
   }, [onExecute, suggestions]);
 
-  // Sync scroll between textarea and highlight div
-  useEffect(() => {
+  const syncHighlight = useCallback(() => {
     const textarea = textareaRef.current;
     const highlight = highlightRef.current;
+    const viewport = highlightViewportRef.current;
 
     if (!textarea || !highlight) return;
 
-    const handleScroll = () => {
-      highlight.scrollTop = textarea.scrollTop;
-      highlight.scrollLeft = textarea.scrollLeft;
-    };
+    const tx = textarea.scrollLeft ? -textarea.scrollLeft : 0;
+    const ty = textarea.scrollTop ? -textarea.scrollTop : 0;
+    highlight.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
 
-    textarea.addEventListener("scroll", handleScroll);
-    return () => textarea.removeEventListener("scroll", handleScroll);
+    if (viewport) {
+      const scrollbarWidth = Math.max(
+        0,
+        textarea.offsetWidth - textarea.clientWidth
+      );
+      const scrollbarHeight = Math.max(
+        0,
+        textarea.offsetHeight - textarea.clientHeight
+      );
+      viewport.style.right = `${scrollbarWidth}px`;
+      viewport.style.bottom = `${scrollbarHeight}px`;
+      if (viewport.scrollTop !== 0) viewport.scrollTop = 0;
+      if (viewport.scrollLeft !== 0) viewport.scrollLeft = 0;
+    }
   }, []);
+
+  // Sync scroll and scrollbar gutter between textarea and highlight layer
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+
+    syncHighlight();
+
+    textarea.addEventListener("scroll", syncHighlight, { passive: true });
+    window.addEventListener("resize", syncHighlight);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(syncHighlight);
+      resizeObserver.observe(textarea);
+    }
+
+    return () => {
+      textarea.removeEventListener("scroll", syncHighlight);
+      window.removeEventListener("resize", syncHighlight);
+      resizeObserver?.disconnect();
+    };
+  }, [syncHighlight]);
+
+  // Re-sync highlight when query changes (edits, paste, clear, or scrollbar toggle)
+  useEffect(() => {
+    syncHighlight();
+  }, [query, syncHighlight]);
 
   // Handle text selection
   useEffect(() => {
@@ -296,6 +336,7 @@ export function SQLEditor({
     requestAnimationFrame(() => {
       textarea.focus();
       textarea.setSelectionRange(newCursorPosition, newCursorPosition);
+      syncHighlight();
     });
   };
 
@@ -357,44 +398,58 @@ export function SQLEditor({
   return (
     <div className="relative font-mono text-sm">
       <div
-        ref={highlightRef}
-        className="absolute top-0 left-0 right-0 bottom-0 p-4 overflow-auto whitespace-pre-wrap break-words pointer-events-none text-amber-100"
+        ref={highlightViewportRef}
+        data-testid="sql-highlight-viewport"
+        className="absolute inset-0 overflow-hidden pointer-events-none select-none"
         aria-hidden="true"
+        onScroll={(e) => {
+          e.currentTarget.scrollTop = 0;
+          e.currentTarget.scrollLeft = 0;
+        }}
       >
-        {query ? (
-          tokenize(query).map((token, i) => {
-            switch (token.type) {
-              case "keyword":
-                return (
-                  <span key={i} className="sql-keyword">
-                    {token.value}
-                  </span>
-                );
-              case "string":
-                return (
-                  <span key={i} className="sql-string">
-                    {token.value}
-                  </span>
-                );
-              case "number":
-                return (
-                  <span key={i} className="sql-number">
-                    {token.value}
-                  </span>
-                );
-              case "comment":
-                return (
-                  <span key={i} className="sql-comment">
-                    {token.value}
-                  </span>
-                );
-              default:
-                return <span key={i}>{token.value}</span>;
-            }
-          })
-        ) : (
-          <span className="sql-placeholder">{placeholder}</span>
-        )}
+        <div
+          ref={highlightRef}
+          data-testid="sql-highlight-content"
+          className="w-full p-4 whitespace-pre-wrap break-words text-amber-100 will-change-transform"
+        >
+          {query ? (
+            <>
+              {tokenize(query).map((token, i) => {
+                switch (token.type) {
+                  case "keyword":
+                    return (
+                      <span key={i} className="sql-keyword">
+                        {token.value}
+                      </span>
+                    );
+                  case "string":
+                    return (
+                      <span key={i} className="sql-string">
+                        {token.value}
+                      </span>
+                    );
+                  case "number":
+                    return (
+                      <span key={i} className="sql-number">
+                        {token.value}
+                      </span>
+                    );
+                  case "comment":
+                    return (
+                      <span key={i} className="sql-comment">
+                        {token.value}
+                      </span>
+                    );
+                  default:
+                    return <span key={i}>{token.value}</span>;
+                }
+              })}
+              {query.endsWith("\n") ? "\u200b" : null}
+            </>
+          ) : (
+            <span className="sql-placeholder">{placeholder}</span>
+          )}
+        </div>
       </div>
       <textarea
         ref={textareaRef}
@@ -402,7 +457,7 @@ export function SQLEditor({
         onChange={handleInputChange}
         placeholder={placeholder}
         spellCheck={false}
-        className="w-full h-48 bg-transparent text-transparent caret-amber-100 p-4 resize-none focus:outline-none"
+        className="block w-full h-48 overflow-auto whitespace-pre-wrap break-words border-0 bg-transparent text-transparent placeholder:text-transparent caret-amber-100 p-4 resize-none focus:outline-none"
         style={{ caretColor: "#fef3c7" }}
       />
       {isMobile && suggestions.length > 0 && suggestionPosition && (
