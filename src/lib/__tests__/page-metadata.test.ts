@@ -13,6 +13,8 @@ vi.mock("next/font/google", () => ({
 }));
 
 import { generateMetadata as rootMetadata } from "@/app/[locale]/layout";
+import { generateMetadata as restoreMetadata } from "@/app/[locale]/restore/layout";
+import { generateMetadata as checkoutSuccessMetadata } from "@/app/[locale]/checkout/success/layout";
 
 const LOCALES = ["en", "pt-br", "zh-CN"];
 
@@ -44,5 +46,33 @@ describe("home page metadata from the locale layout", () => {
         "x-default": "/",
       });
     }
+  });
+});
+
+describe("utility routes stay out of the index", () => {
+  it.each(LOCALES)("/restore is noindex, nofollow in %s", async (locale) => {
+    state.locale = locale;
+    const metadata = await restoreMetadata();
+
+    expect(metadata.robots).toEqual({ index: false, follow: false });
+  });
+
+  it.each([
+    ["en", "/restore"],
+    ["pt-br", "/pt-br/restore"],
+    ["zh-CN", "/zh-CN/restore"],
+  ])("/restore in %s has its own title and canonical, not the home page's", async (locale, canonical) => {
+    state.locale = locale;
+    const metadata = await restoreMetadata();
+
+    expect(metadata.title).toBe("restore.title");
+    expect(metadata.alternates).toEqual({ canonical });
+  });
+
+  it.each(LOCALES)("/checkout/success is noindex, nofollow in %s", async (locale) => {
+    state.locale = locale;
+    const metadata = await checkoutSuccessMetadata();
+
+    expect(metadata.robots).toEqual({ index: false, follow: false });
   });
 });
