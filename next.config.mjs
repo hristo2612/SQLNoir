@@ -4,6 +4,18 @@ const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Since Next 15.2 a page rendered per request streams its metadata: <title>,
+  // the description, robots, rel=canonical and hreflang arrive after </head>,
+  // inside <body>, for every user agent that is not on Next's short list of
+  // "HTML limited" bots. Googlebot is deliberately not on that list (Next
+  // treats it as a browser that runs JavaScript), and Google ignores
+  // rel=canonical, hreflang and robots outside <head>. Every page here is
+  // rendered per request, because next-intl reads the locale from the request,
+  // so match every user agent: metadata is always rendered in <head>.
+  // One gap remains: a request with no User-Agent header at all still streams,
+  // because Next decides that before it reads this setting.
+  // Guarded by src/lib/__tests__/head-metadata.test.ts.
+  htmlLimitedBots: /.*/,
   env: {
     NEXT_PUBLIC_SUPABASE_URL:
       process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.VITE_SUPABASE_URL,
