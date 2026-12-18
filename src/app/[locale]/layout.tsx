@@ -9,6 +9,7 @@ import { ProgressSync } from "@/components/ProgressSync";
 import { LicenseSync } from "@/components/LicenseSync";
 import { PasswordRecoveryModal } from "@/components/auth/PasswordRecoveryModal";
 import { routing } from "@/i18n/routing";
+import { localeAlternates, localePath } from "@/lib/seo";
 
 const notoSansSC = Noto_Sans_SC({
   subsets: ["latin"],
@@ -59,7 +60,6 @@ const localeMeta: Record<string, { title: string; description: string; keywords:
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
   const { locale } = await params;
   const meta = localeMeta[locale] || localeMeta.en;
-  const prefix = locale === "en" ? "" : `/${locale}`;
 
   return {
     metadataBase: new URL(siteUrl),
@@ -70,20 +70,15 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
     description: meta.description,
     keywords: meta.keywords,
     alternates: {
-      canonical: `${prefix}/`,
-      languages: {
-        en: "/",
-        "pt-br": "/pt-br",
-        "zh-CN": "/zh-CN",
-        "x-default": "/",
-      },
+      // "/pt-br" and "/zh-CN", never "/pt-br/": the slash form redirects.
+      ...localeAlternates("/", locale),
       types: {
         "application/rss+xml": "/blog/rss.xml",
       },
     },
     openGraph: {
       type: "website",
-      url: `${siteUrl}${prefix}/`,
+      url: `${siteUrl}${localePath("/", locale)}`,
       siteName: "SQLNoir",
       locale: ogLocale[locale] || ogLocale.en,
       alternateLocale: Object.keys(ogLocale)

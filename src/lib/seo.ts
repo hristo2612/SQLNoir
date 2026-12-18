@@ -9,17 +9,27 @@ export function localePrefix(locale: string): string {
 }
 
 /**
+ * Returns the path of a page in a given locale.
+ * The home page is "/" in English and "/pt-br" or "/zh-CN" otherwise, with no
+ * trailing slash: "/pt-br/" answers with a redirect to "/pt-br", so it must
+ * never be used as a canonical, hreflang or sitemap URL.
+ */
+export function localePath(path: string, locale: string): string {
+  const pagePath = path === "/" ? "" : path;
+  return `${localePrefix(locale)}${pagePath}` || "/";
+}
+
+/**
  * Builds locale-aware canonical path and hreflang alternates for metadata.
  */
 export function localeAlternates(path: string, locale: string) {
-  const prefix = localePrefix(locale);
   return {
-    canonical: `${prefix}${path}`,
+    canonical: localePath(path, locale),
     languages: {
-      en: path,
-      "pt-br": `/pt-br${path}`,
-      "zh-CN": `/zh-CN${path}`,
-      "x-default": path,
+      en: localePath(path, "en"),
+      "pt-br": localePath(path, "pt-br"),
+      "zh-CN": localePath(path, "zh-CN"),
+      "x-default": localePath(path, "en"),
     },
   };
 }
