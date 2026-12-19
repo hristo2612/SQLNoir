@@ -5,7 +5,10 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getAllCases } from '@/lib/case-utils';
 const state = vi.hoisted(() => ({ client: null as SupabaseClient | null, solverMounts: 0 }));
 vi.mock('@/lib/supabase', () => ({ get supabase() { return state.client; } }));
-vi.mock('@/i18n/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
+vi.mock('@/i18n/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  Link: ({ children, href, ...props }: { children: React.ReactNode; href: string }) => <a href={href} {...props}>{children}</a>,
+}));
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
 vi.mock('@/lib/license', () => ({ isCaseFree: () => false, getUserHasLicense: (info: { has_license?: boolean }) => Boolean(info?.has_license) }));
 vi.mock('@vercel/analytics/react', () => ({ track: vi.fn() }));
@@ -67,4 +70,33 @@ it('keeps the investigation mounted during same-user refocus', async () => {
   });
   expect(text()).toContain('investigation-open');
   expect(state.solverMounts).toBe(1);
+});
+
+it('shows the public case heading, brief and objectives before and after credential check for paid cases', async () => {
+  profile = () => new Promise(() => {});
+  const paidCases = getAllCases().slice(3);
+  expect(paidCases.map(c => c.id).sort()).toEqual(['case-004', 'case-005', 'case-006']);
+  const flatten = (node: unknown): string => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(flatten).join('');
+    if (node && typeof node === 'object' && 'children' in node) return flatten((node as { children: unknown }).children);
+    return '';
+  };
+  for (const paidCase of paidCases) {
+    act(() => { renderer = create(<CasePageClient caseData={paidCase} />); });
+    expect(flatten(renderer.root.findByType('h1'))).toContain(paidCase.title);
+    expect(text()).toContain('checkingCredentials');
+    expect(text()).toContain(paidCase.brief);
+    for (const objective of paidCase.objectives) {
+      expect(text()).toContain(objective);
+    }
+    expect(text()).not.toContain('investigation-open');
+
+    await act(async () => { await state.client!.auth.signOut({ scope: 'local' }); });
+    expect(text()).toContain('caseClassified');
+    expect(text()).toContain(paidCase.brief);
+    expect(flatten(renderer.root.findByType('h1'))).toContain(paidCase.title);
+    expect(text()).not.toContain('investigation-open');
+    act(() => renderer.unmount());
+  }
 });

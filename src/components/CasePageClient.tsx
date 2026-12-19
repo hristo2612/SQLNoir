@@ -1,7 +1,8 @@
 "use client";
 
-import { useRouter } from "@/i18n/navigation";
-import { useEffect, useState } from "react";
+import { Link, useRouter } from "@/i18n/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { ArrowLeft, FileText, Lock, Target } from "lucide-react";
 import { CaseSolver } from "./CaseSolver";
 import { PaywallModal } from "./PaywallModal";
 import { supabase } from "@/lib/supabase";
@@ -15,9 +16,74 @@ interface CasePageClientProps {
   caseData: Case;
 }
 
+function CasePreviewShell({
+  caseData,
+  backLabel,
+  objectivesLabel,
+  children,
+}: {
+  caseData: Case;
+  backLabel: string;
+  objectivesLabel: string;
+  children: ReactNode;
+}) {
+  const caseNumber = caseData.id.split("-")[1] ?? caseData.id;
+
+  return (
+    <div className="min-h-screen bg-amber-50/50 px-4 py-8">
+      <div className="mx-auto max-w-3xl space-y-6">
+        <div className="flex items-center justify-between gap-4">
+          <Link
+            href="/cases"
+            className="inline-flex items-center text-sm font-detective text-amber-900 hover:text-amber-700 transition-colors"
+          >
+            <ArrowLeft className="mr-2 h-4 w-4" />
+            {backLabel}
+          </Link>
+          <span className="font-mono text-sm text-amber-800">
+            Case #{caseNumber} · {caseData.xpReward} XP
+          </span>
+        </div>
+
+        <article className="space-y-6">
+          <div className="rounded-xl border border-amber-900/15 bg-amber-100/50 p-6">
+            <h1 className="mb-4 flex items-center font-detective text-2xl text-amber-900 sm:text-3xl">
+              <FileText className="mr-3 h-6 w-6 shrink-0" />
+              <span>
+                Case #{caseNumber}: {caseData.title}
+              </span>
+            </h1>
+            <p className="leading-relaxed text-amber-900/90">{caseData.brief}</p>
+          </div>
+
+          {caseData.objectives.length > 0 && (
+            <section className="rounded-xl border border-amber-900/15 bg-amber-100/50 p-6">
+              <h2 className="mb-3 flex items-center font-detective text-xl text-amber-900">
+                <Target className="mr-2 h-5 w-5 shrink-0" />
+                {objectivesLabel}
+              </h2>
+              <ol className="space-y-2 text-amber-900/90">
+                {caseData.objectives.map((objective, index) => (
+                  <li key={index} className="flex items-start">
+                    <span className="mr-2 font-mono">{index + 1}.</span>
+                    <span>{objective}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+        </article>
+
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function CasePageClient({ caseData }: CasePageClientProps) {
   const router = useRouter();
   const t = useTranslations("license");
+  const tCaseStudy = useTranslations("caseStudy");
   const [userInfo, setUserInfo] = useState<any>(null);
   const [loading, setLoading] = useState(!isCaseFree(caseData));
   const [showPaywall, setShowPaywall] = useState(false);
@@ -114,58 +180,76 @@ export function CasePageClient({ caseData }: CasePageClientProps) {
 
   if (credentialError) {
     return (
-      <div className="min-h-screen bg-amber-50/50 flex items-center justify-center px-4">
-        <div role="alert" className="text-center space-y-4 text-amber-900">
+      <CasePreviewShell
+        caseData={caseData}
+        backLabel={t('backToCaseFiles')}
+        objectivesLabel={tCaseStudy('objectives')}
+      >
+        <div
+          role="alert"
+          className="paper-texture rounded-xl border border-amber-900/20 p-6 text-center shadow-lg space-y-4 text-amber-900"
+        >
           <p>{t('credentialError')}</p>
-          <button onClick={() => setCheckAttempt(value => value + 1)}
-            className="rounded-lg bg-amber-800 px-6 py-3 text-amber-50 font-detective">
+          <button
+            onClick={() => setCheckAttempt(value => value + 1)}
+            className="rounded-lg bg-amber-800 px-6 py-3 text-amber-50 font-detective hover:bg-amber-700 transition-colors"
+          >
             {t('retryCheck')}
           </button>
         </div>
-      </div>
+      </CasePreviewShell>
     );
   }
 
-  // Show loading while checking license for locked cases
+  // Show public case brief immediately during SSR and while checking license
   if (loading) {
     return (
-      <div className="min-h-screen bg-amber-50/50 flex items-center justify-center">
-        <div className="text-center">
-          <div className="w-8 h-8 border-2 border-amber-300 border-t-amber-700 rounded-full animate-spin mx-auto mb-4"></div>
+      <CasePreviewShell
+        caseData={caseData}
+        backLabel={t('backToCaseFiles')}
+        objectivesLabel={tCaseStudy('objectives')}
+      >
+        <div className="paper-texture rounded-xl border border-amber-900/20 p-6 text-center shadow-lg">
+          <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-amber-300 border-t-amber-700"></div>
           <p className="font-detective text-amber-800">
             {t('checkingCredentials')}
           </p>
         </div>
-      </div>
+      </CasePreviewShell>
     );
   }
 
-  // If case requires license and user doesn't have one, show blocked state
+  // If case requires license and user doesn't have one, show public brief above unlock card
   if (needsLicense && !hasLicense) {
     return (
-      <div className="min-h-screen bg-amber-50/50 flex items-center justify-center px-4">
-        <div className="paper-texture p-8 rounded-xl shadow-xl border border-amber-900/20 max-w-md text-center">
-          <h2 className="font-detective text-2xl text-amber-900 mb-3">
+      <CasePreviewShell
+        caseData={caseData}
+        backLabel={t('backToCaseFiles')}
+        objectivesLabel={tCaseStudy('objectives')}
+      >
+        <div className="paper-texture rounded-xl border border-amber-900/20 p-8 text-center shadow-xl">
+          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-amber-900/10 text-amber-900">
+            <Lock className="h-5 w-5" />
+          </div>
+          <h2 className="mb-3 font-detective text-2xl text-amber-900">
             {t('caseClassified')}
           </h2>
-          <p className="text-amber-800/80 mb-6 text-sm">
+          <p className="mx-auto mb-6 max-w-md text-sm text-amber-800/80">
             {t('caseClassifiedDesc')}
           </p>
-          <div className="flex flex-col gap-3">
+          <div className="mx-auto flex max-w-xs flex-col gap-3">
             <button
               onClick={() => setShowPaywall(true)}
-              className="py-3 px-6 rounded-lg font-detective text-amber-50
-                       bg-amber-800 hover:bg-amber-700 transition-colors
-                       border-2 border-amber-900/50 shadow-lg"
+              className="rounded-lg border-2 border-amber-900/50 bg-amber-800 px-6 py-3 font-detective text-amber-50 shadow-lg transition-colors hover:bg-amber-700"
             >
               {t('getLicense')}
             </button>
-            <button
-              onClick={() => router.push("/cases")}
-              className="py-2 text-amber-700/70 hover:text-amber-800 text-sm font-detective transition-colors"
+            <Link
+              href="/cases"
+              className="py-2 text-sm font-detective text-amber-700/70 transition-colors hover:text-amber-800"
             >
               {t('backToCaseFiles')}
-            </button>
+            </Link>
           </div>
         </div>
         <PaywallModal
@@ -174,7 +258,7 @@ export function CasePageClient({ caseData }: CasePageClientProps) {
           caseId={caseData.id}
           triggerLocation="case_page"
         />
-      </div>
+      </CasePreviewShell>
     );
   }
 
